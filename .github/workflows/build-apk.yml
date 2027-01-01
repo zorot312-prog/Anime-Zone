@@ -1,4 +1,3 @@
-
 name: Build Anime Zone APK
 
 on:
@@ -33,6 +32,10 @@ jobs:
             --project-name anime_zone \
             --org com.animezone \
             --platforms android
+
+      - name: Restore application files
+        run: |
+          git checkout -- pubspec.yaml lib/main.dart
 
       - name: Install dependencies
         run: flutter pub get
