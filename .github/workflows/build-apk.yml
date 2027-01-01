@@ -40,28 +40,9 @@ jobs:
           flutter pub add shared_preferences
           flutter pub add sqflite
           flutter pub add path
-          flutter pub add image_picker
-          flutter pub add path_provider
 
       - name: Install dependencies
         run: flutter pub get
-
-      - name: Disable problematic Android lint task
-        run: |
-          cat >> android/build.gradle <<'EOF'
-
-          gradle.projectsEvaluated {
-              rootProject.allprojects { project ->
-                  if (project.name == "image_picker_android") {
-                      project.tasks.matching {
-                          it.name == "lintVitalAnalyzeRelease"
-                      }.configureEach {
-                          enabled = false
-                      }
-                  }
-              }
-          }
-          EOF
 
       - name: Build APK
         run: flutter build apk --release
