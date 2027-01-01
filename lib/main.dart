@@ -1,12 +1,23 @@
-
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const AnimeZoneApp());
 }
 
-// إعداد المظهر
+// ============================================================
+// المظهر
+// ============================================================
 
 class AppTheme {
   static final ValueNotifier<ThemeMode> mode =
@@ -53,6 +64,10 @@ class AnimeZoneApp extends StatelessWidget {
   }
 }
 
+// ============================================================
+// نموذج الأنمي
+// ============================================================
+
 class Anime {
   final String title;
   final String image;
@@ -75,7 +90,326 @@ const List<Anime> seasonalAnime = [];
 const List<Anime> completedAnime = [];
 const List<Anime> upcomingAnime = [];
 
+// ============================================================
+// قاعدة بيانات الحسابات المحلية
+// ============================================================
+
+class AccountUser {
+  final int id;
+  final String name;
+  final String username;
+  final String email;
+
+  const AccountUser({
+    required this.id,
+    required this.name,
+    required this.username,
+    required this.email,
+  });
+
+  factory AccountUser.fromMap(Map<String, Object?> map) {
+    return AccountUser(
+      id: map['id'] as int,
+      name: map['name'] as String,
+      username: map['username'] as String,
+      email: map['email'] as String,
+    );
+  }
+}
+
+class LocalAccountService {
+  LocalAccountService._();
+
+  static final LocalAccountService instance = LocalAccountService._();
+
+  static const String _sessionKey = 'anime_zone_user_id';
+
+  Database? _database;
+
+  final Pbkdf2 _passwordAlgorithm = Pbkdf2(
+    macAlgorithm: Hmac.sha256(),
+    iterations: 120000,
+    bits: 256,
+  );
+
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+
+    final databaseDirectory = await getDatabasesPath();
+    final databasePath = p.join(databaseDirectory, 'anime_zone.db');
+
+    _database = await openDatabase(
+      databasePath,
+      version: 1,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          )
+        ''');
+      },
+    );
+
+    return _database!;
+  }
+
+  Future<List<int>> _createSalt() async {
+    final random = Random.secure();
+    return List<int>.generate(16, (_) => random.nextInt(256));
+  }
+
+  Future<String> _hashPassword(
+    String password,
+    List<int> salt,
+  ) async {
+    final key = await _passwordAlgorithm.deriveKey(
+      secretKey: SecretKey(utf8.encode(password)),
+      nonce: salt,
+    );
+
+    return base64Encode(await key.extractBytes());
+  }
+
+  Future<AccountUser> register({
+    required String name,
+    required String username,
+    required String email,
+    required String password,
+  }) async {
+    final db = await database;
+
+    final cleanName = name.trim();
+    final cleanUsername = username.trim().toLowerCase();
+    final cleanEmail = email.trim().toLowerCase();
+
+    final existing = await db.query(
+      'users',
+      where: 'lower(username) = ? OR lower(email) = ?',
+      whereArgs: [cleanUsername, cleanEmail],
+      limit: 1,
+    );
+
+    if (existing.isNotEmpty) {
+      final existingUser = existing.first;
+
+      if ((existingUser['username'] as String).toLowerCase() ==
+          cleanUsername) {
+        throw Exception('اسم المستخدم مستخدم بالفعل');
+      }
+
+      throw Exception('البريد الإلكتروني مستخدم بالفعل');
+    }
+
+    final salt = await _createSalt();
+    final passwordHash = await _hashPassword(password, salt);
+
+    final id = await db.insert('users', {
+      'name': cleanName,
+      'username': cleanUsername,
+      'email': cleanEmail,
+      'salt': base64Encode(salt),
+      'password_hash': passwordHash,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+
+    await _saveSession(id);
+
+    return AccountUser(
+      id: id,
+      name: cleanName,
+      username: cleanUsername,
+      email: cleanEmail,
+    );
+  }
+
+  Future<AccountUser> login({
+    required String identifier,
+    required String password,
+  }) async {
+    final db = await database;
+    final value = identifier.trim().toLowerCase();
+
+    final results = await db.query(
+      'users',
+      where: 'lower(email) = ? OR lower(username) = ?',
+      whereArgs: [value, value],
+      limit: 1,
+    );
+
+    if (results.isEmpty) {
+      throw Exception('بيانات تسجيل الدخول غير صحيحة');
+    }
+
+    final user = results.first;
+    final salt = base64Decode(user['salt'] as String);
+
+    final enteredHash = await _hashPassword(password, salt);
+    final savedHash = user['password_hash'] as String;
+
+    if (!_constantTimeEquals(enteredHash, savedHash)) {
+      throw Exception('بيانات تسجيل الدخول غير صحيحة');
+    }
+
+    final id = user['id'] as int;
+    await _saveSession(id);
+
+    return AccountUser.fromMap(user);
+  }
+
+  bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+
+    var difference = 0;
+
+    for (var i = 0; i < a.length; i++) {
+      difference |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+
+    return difference == 0;
+  }
+
+  Future<void> _saveSession(int id) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setInt(_sessionKey, id);
+  }
+
+  Future<AccountUser?> restoreSession() async {
+    final preferences = await SharedPreferences.getInstance();
+    final id = preferences.getInt(_sessionKey);
+
+    if (id == null) return null;
+
+    final db = await database;
+
+    final results = await db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+
+    if (results.isEmpty) {
+      await preferences.remove(_sessionKey);
+      return null;
+    }
+
+    return AccountUser.fromMap(results.first);
+  }
+
+  Future<void> logout() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(_sessionKey);
+  }
+
+  Future<String?> exportBackup() async {
+    final db = await database;
+
+    final users = await db.query(
+      'users',
+      orderBy: 'id ASC',
+    );
+
+    final preferences = await SharedPreferences.getInstance();
+    final currentUserId = preferences.getInt(_sessionKey);
+
+    final backup = {
+      'app': 'Anime Zone',
+      'backup_version': 1,
+      'created_at': DateTime.now().toIso8601String(),
+      'current_user_id': currentUserId,
+      'users': users,
+    };
+
+    final bytes = Uint8List.fromList(
+      utf8.encode(const JsonEncoder.withIndent('  ').convert(backup)),
+    );
+
+    return FilePicker.platform.saveFile(
+      dialogTitle: 'حفظ النسخة الاحتياطية',
+      fileName: 'anime_zone_backup.json',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+      bytes: bytes,
+    );
+  }
+
+  Future<void> importBackup() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+      withData: true,
+    );
+
+    if (result == null || result.files.isEmpty) {
+      throw Exception('لم يتم اختيار ملف');
+    }
+
+    final file = result.files.first;
+    final bytes = file.bytes;
+
+    if (bytes == null) {
+      throw Exception('تعذر قراءة الملف');
+    }
+
+    final decoded = jsonDecode(utf8.decode(bytes));
+
+    if (decoded is! Map<String, dynamic> ||
+        decoded['app'] != 'Anime Zone' ||
+        decoded['backup_version'] != 1 ||
+        decoded['users'] is! List) {
+      throw Exception('ملف النسخة الاحتياطية غير صالح');
+    }
+
+    final users = decoded['users'] as List;
+
+    for (final item in users) {
+      if (item is! Map ||
+          item['name'] is! String ||
+          item['username'] is! String ||
+          item['email'] is! String ||
+          item['salt'] is! String ||
+          item['password_hash'] is! String ||
+          item['created_at'] is! String ||
+          item['id'] is! int) {
+        throw Exception('بيانات النسخة الاحتياطية غير مكتملة');
+      }
+    }
+
+    final db = await database;
+
+    await db.transaction((transaction) async {
+      await transaction.delete('users');
+
+      for (final item in users) {
+        await transaction.insert(
+          'users',
+          Map<String, Object?>.from(item as Map),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+
+    final preferences = await SharedPreferences.getInstance();
+    final restoredId = decoded['current_user_id'];
+
+    if (restoredId is int &&
+        users.any((item) => item['id'] == restoredId)) {
+      await preferences.setInt(_sessionKey, restoredId);
+    } else {
+      await preferences.remove(_sessionKey);
+    }
+  }
+}
+
+// ============================================================
 // التنقل الرئيسي
+// ============================================================
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -127,7 +461,9 @@ class _MainScreenState extends State<MainScreen> {
   }
 }
 
-// الصفحة الرئيسية - دون تغيير
+// ============================================================
+// الصفحة الرئيسية
+// ============================================================
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -140,8 +476,7 @@ class HomePage extends StatelessWidget {
           SliverAppBar(
             pinned: true,
             centerTitle: true,
-            backgroundColor:
-                Theme.of(context).scaffoldBackgroundColor,
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
             title: const Text(
               'Anime Zone',
               style: TextStyle(
@@ -156,9 +491,7 @@ class HomePage extends StatelessWidget {
             ),
             actions: [
               IconButton(
-                icon: const Icon(
-                  Icons.notifications_none_rounded,
-                ),
+                icon: const Icon(Icons.notifications_none_rounded),
                 onPressed: () {},
               ),
               const SizedBox(width: 5),
@@ -216,20 +549,17 @@ class _FeaturedSectionState extends State<FeaturedSection> {
     super.initState();
 
     if (featuredAnime.length > 1) {
-      timer = Timer.periodic(
-        const Duration(seconds: 4),
-        (_) {
-          if (!controller.hasClients) return;
+      timer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (!controller.hasClients) return;
 
-          currentPage = (currentPage + 1) % featuredAnime.length;
+        currentPage = (currentPage + 1) % featuredAnime.length;
 
-          controller.animateToPage(
-            currentPage,
-            duration: const Duration(milliseconds: 650),
-            curve: Curves.easeInOut,
-          );
-        },
-      );
+        controller.animateToPage(
+          currentPage,
+          duration: const Duration(milliseconds: 650),
+          curve: Curves.easeInOut,
+        );
+      });
     }
   }
 
@@ -247,14 +577,10 @@ class _FeaturedSectionState extends State<FeaturedSection> {
       children: [
         const Text(
           'أحدث الأنميات',
-          style: TextStyle(
-            fontSize: 21,
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 14),
-        if (featuredAnime.isEmpty)
-          const EmptyFeatured(),
+        if (featuredAnime.isEmpty) const EmptyFeatured(),
         if (featuredAnime.isNotEmpty) ...[
           AspectRatio(
             aspectRatio: 16 / 9,
@@ -267,9 +593,7 @@ class _FeaturedSectionState extends State<FeaturedSection> {
                   setState(() => currentPage = index);
                 },
                 itemBuilder: (context, index) {
-                  return FeaturedCard(
-                    anime: featuredAnime[index],
-                  );
+                  return FeaturedCard(anime: featuredAnime[index]);
                 },
               ),
             ),
@@ -314,26 +638,16 @@ class EmptyFeatured extends StatelessWidget {
         child: const Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.movie_creation_outlined,
-              size: 42,
-              color: Colors.grey,
-            ),
+            Icon(Icons.movie_creation_outlined, size: 42, color: Colors.grey),
             SizedBox(height: 10),
             Text(
               'سيتم عرض أحدث الأنميات هنا',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
-              ),
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
             ),
             SizedBox(height: 5),
             Text(
               'تابعنا لاكتشاف الإضافات الجديدة',
-              style: TextStyle(
-                color: Colors.grey,
-                fontSize: 12,
-              ),
+              style: TextStyle(color: Colors.grey, fontSize: 12),
             ),
           ],
         ),
@@ -443,18 +757,11 @@ class AnimeSection extends StatelessWidget {
             ),
             child: const Column(
               children: [
-                Icon(
-                  Icons.video_library_outlined,
-                  size: 30,
-                  color: Colors.grey,
-                ),
+                Icon(Icons.video_library_outlined, size: 30, color: Colors.grey),
                 SizedBox(height: 8),
                 Text(
                   'لا توجد أعمال مضافة حالياً',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey,
-                  ),
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
               ],
             ),
@@ -465,12 +772,9 @@ class AnimeSection extends StatelessWidget {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: animeList.length,
-              separatorBuilder: (_, __) =>
-                  const SizedBox(width: 12),
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (context, index) {
-                return AnimePosterCard(
-                  anime: animeList[index],
-                );
+                return AnimePosterCard(anime: animeList[index]);
               },
             ),
           ),
@@ -499,8 +803,7 @@ class AnimePosterCard extends StatelessWidget {
                 width: 115,
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Container(
-                  color: Theme.of(context)
-                      .colorScheme.surfaceContainer,
+                  color: Theme.of(context).colorScheme.surfaceContainer,
                   child: const Icon(Icons.movie_outlined),
                 ),
               ),
@@ -511,10 +814,7 @@ class AnimePosterCard extends StatelessWidget {
             anime.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -522,7 +822,9 @@ class AnimePosterCard extends StatelessWidget {
   }
 }
 
-// صفحة التصفح - دون تغيير
+// ============================================================
+// صفحة التصفح
+// ============================================================
 
 class BrowsePage extends StatefulWidget {
   const BrowsePage({super.key});
@@ -532,38 +834,23 @@ class BrowsePage extends StatefulWidget {
 }
 
 class _BrowsePageState extends State<BrowsePage> {
-  final TextEditingController searchController =
-      TextEditingController();
+  final TextEditingController searchController = TextEditingController();
 
   String selectedGenre = 'الكل';
   String selectedStatus = 'الكل';
   String selectedSort = 'الافتراضي';
 
   final List<String> genres = const [
-    'الكل',
-    'أكشن',
-    'مغامرات',
-    'كوميديا',
-    'دراما',
-    'خيال',
-    'رومانسي',
-    'رياضة',
-    'رعب',
-    'غموض',
-    'إثارة',
+    'الكل', 'أكشن', 'مغامرات', 'كوميديا', 'دراما', 'خيال',
+    'رومانسي', 'رياضة', 'رعب', 'غموض', 'إثارة',
   ];
 
   final List<String> statuses = const [
-    'الكل',
-    'مستمر',
-    'مكتمل',
-    'قادم',
+    'الكل', 'مستمر', 'مكتمل', 'قادم',
   ];
 
   final List<String> sortOptions = const [
-    'الافتراضي',
-    'الاسم أ-ي',
-    'الاسم ي-أ',
+    'الافتراضي', 'الاسم أ-ي', 'الاسم ي-أ',
   ];
 
   List<Anime> get filteredAnime {
@@ -582,7 +869,6 @@ class _BrowsePageState extends State<BrowsePage> {
     }
 
     var result = uniqueAnime.values.toList();
-
     final query = searchController.text.trim().toLowerCase();
 
     if (query.isNotEmpty) {
@@ -631,17 +917,13 @@ class _BrowsePageState extends State<BrowsePage> {
             const SizedBox(height: 18),
             const Text(
               'تصفح الأنمي',
-              style: TextStyle(
-                fontSize: 25,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 5),
             Text(
               'اكتشف عالمك المفضل من الأنمي',
               style: TextStyle(
-                color: Theme.of(context)
-                    .colorScheme.onSurfaceVariant,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 13,
               ),
             ),
@@ -660,8 +942,7 @@ class _BrowsePageState extends State<BrowsePage> {
                   },
                 ),
                 filled: true,
-                fillColor: Theme.of(context)
-                    .colorScheme.surfaceContainer,
+                fillColor: Theme.of(context).colorScheme.surfaceContainer,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide.none,
@@ -671,10 +952,7 @@ class _BrowsePageState extends State<BrowsePage> {
             const SizedBox(height: 22),
             const Text(
               'التصنيفات',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -682,8 +960,7 @@ class _BrowsePageState extends State<BrowsePage> {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: genres.length,
-                separatorBuilder: (_, __) =>
-                    const SizedBox(width: 8),
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
                 itemBuilder: (context, index) {
                   final genre = genres[index];
                   return ChoiceChip(
@@ -701,10 +978,7 @@ class _BrowsePageState extends State<BrowsePage> {
               children: [
                 const Text(
                   'الحالة',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                  ),
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -728,10 +1002,7 @@ class _BrowsePageState extends State<BrowsePage> {
                 const SizedBox(width: 12),
                 const Text(
                   'الترتيب',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                  ),
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -742,10 +1013,7 @@ class _BrowsePageState extends State<BrowsePage> {
                       items: sortOptions.map((sort) {
                         return DropdownMenuItem(
                           value: sort,
-                          child: Text(
-                            sort,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: Text(sort, overflow: TextOverflow.ellipsis),
                         );
                       }).toList(),
                       onChanged: (value) {
@@ -763,17 +1031,11 @@ class _BrowsePageState extends State<BrowsePage> {
               children: [
                 const Text(
                   'الأنميات',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
                 ),
                 Text(
                   '${animeList.length} أنمي',
-                  style: const TextStyle(
-                    color: Colors.grey,
-                    fontSize: 13,
-                  ),
+                  style: const TextStyle(color: Colors.grey, fontSize: 13),
                 ),
               ],
             ),
@@ -787,8 +1049,7 @@ class _BrowsePageState extends State<BrowsePage> {
                           Icon(
                             Icons.movie_filter_outlined,
                             size: 55,
-                            color: Theme.of(context)
-                                .colorScheme.onSurfaceVariant,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                           const SizedBox(height: 12),
                           const Text(
@@ -801,10 +1062,7 @@ class _BrowsePageState extends State<BrowsePage> {
                           const SizedBox(height: 6),
                           const Text(
                             'ستظهر الأنميات هنا عند إضافتها',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
-                            ),
+                            style: TextStyle(fontSize: 12, color: Colors.grey),
                           ),
                         ],
                       ),
@@ -820,9 +1078,7 @@ class _BrowsePageState extends State<BrowsePage> {
                       ),
                       itemCount: animeList.length,
                       itemBuilder: (context, index) {
-                        return BrowseAnimeCard(
-                          anime: animeList[index],
-                        );
+                        return BrowseAnimeCard(anime: animeList[index]);
                       },
                     ),
             ),
@@ -836,10 +1092,7 @@ class _BrowsePageState extends State<BrowsePage> {
 class BrowseAnimeCard extends StatelessWidget {
   final Anime anime;
 
-  const BrowseAnimeCard({
-    super.key,
-    required this.anime,
-  });
+  const BrowseAnimeCard({super.key, required this.anime});
 
   @override
   Widget build(BuildContext context) {
@@ -856,12 +1109,8 @@ class BrowseAnimeCard extends StatelessWidget {
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) {
                   return Container(
-                    color: Theme.of(context)
-                        .colorScheme.surfaceContainer,
-                    child: const Icon(
-                      Icons.broken_image_outlined,
-                      size: 35,
-                    ),
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    child: const Icon(Icons.broken_image_outlined, size: 35),
                   );
                 },
               ),
@@ -873,18 +1122,14 @@ class BrowseAnimeCard extends StatelessWidget {
           anime.title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
-          ),
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 3),
         Text(
           anime.type,
           style: TextStyle(
             fontSize: 11,
-            color: Theme.of(context)
-                .colorScheme.onSurfaceVariant,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       ],
@@ -892,15 +1137,155 @@ class BrowseAnimeCard extends StatelessWidget {
   }
 }
 
-// صفحة حسابي - التصميم الجديد
+// ============================================================
+// صفحة الحسابات
+// ============================================================
 
-class AccountPage extends StatelessWidget {
+class AccountPage extends StatefulWidget {
   const AccountPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  State<AccountPage> createState() => _AccountPageState();
+}
 
+class _AccountPageState extends State<AccountPage> {
+  AccountUser? user;
+  bool loading = true;
+  bool working = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUser();
+  }
+
+  Future<void> _loadUser() async {
+    try {
+      final restored = await LocalAccountService.instance.restoreSession();
+
+      if (!mounted) return;
+
+      setState(() {
+        user = restored;
+        loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => loading = false);
+    }
+  }
+
+  Future<void> _openAuthentication({required bool register}) async {
+    final result = await Navigator.push<AccountUser>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AuthPage(register: register),
+      ),
+    );
+
+    if (!mounted || result == null) return;
+
+    setState(() => user = result);
+  }
+
+  Future<void> _logout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تسجيل الخروج'),
+        content: const Text('هل تريد تسجيل الخروج من حسابك على هذا الجهاز؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('تسجيل الخروج'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    await LocalAccountService.instance.logout();
+
+    if (!mounted) return;
+    setState(() => user = null);
+  }
+
+  Future<void> _exportBackup() async {
+    setState(() => working = true);
+
+    try {
+      final path = await LocalAccountService.instance.exportBackup();
+
+      if (!mounted) return;
+
+      if (path != null) {
+        _message('تم حفظ النسخة الاحتياطية');
+      }
+    } catch (error) {
+      if (mounted) _message(_cleanError(error));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> _importBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('استعادة نسخة احتياطية'),
+        content: const Text(
+          'تنبيه: ستُستبدل الحسابات الموجودة حالياً في هذا الجهاز '
+          'بالحسابات الموجودة داخل ملف النسخة الاحتياطية.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('متابعة'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => working = true);
+
+    try {
+      await LocalAccountService.instance.importBackup();
+      final restored = await LocalAccountService.instance.restoreSession();
+
+      if (!mounted) return;
+
+      setState(() => user = restored);
+      _message('تمت استعادة النسخة الاحتياطية بنجاح');
+    } catch (error) {
+      if (mounted) _message(_cleanError(error));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  String _cleanError(Object error) {
+    return error.toString().replaceFirst('Exception: ', '');
+  }
+
+  void _message(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(18, 24, 18, 30),
@@ -909,262 +1294,73 @@ class AccountPage extends StatelessWidget {
           children: [
             const Text(
               'حسابي',
-              style: TextStyle(
-                fontSize: 25,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
             ),
-
             const SizedBox(height: 6),
-
             Text(
               'إدارة حسابك وإعدادات التطبيق',
               style: TextStyle(
-                color: Theme.of(context)
-                    .colorScheme.onSurfaceVariant,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 13,
               ),
             ),
-
             const SizedBox(height: 28),
 
-            // بطاقة الحساب
-
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    width: 76,
-                    height: 76,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme.primary
-                          .withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.person_outline_rounded,
-                      size: 39,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-
-                  const SizedBox(height: 13),
-
-                  const Text(
-                    'مرحباً بك في Anime Zone',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-
-                  const SizedBox(height: 6),
-
-                  Text(
-                    'سجّل الدخول للاستمتاع بتجربة متكاملة',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context)
-                          .colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: FilledButton(
-                      onPressed: () {
-                        _showMessage(
-                          context,
-                          'سيتم تجهيز إنشاء الحساب لاحقاً',
-                        );
-                      },
-                      child: const Text('إنشاء حساب'),
-                    ),
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: OutlinedButton(
-                      onPressed: () {
-                        _showMessage(
-                          context,
-                          'سيتم تجهيز تسجيل الدخول لاحقاً',
-                        );
-                      },
-                      child: const Text('تسجيل الدخول'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            _accountCard(),
 
             const SizedBox(height: 30),
 
             const Text(
               'الإعدادات',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
-
             const SizedBox(height: 13),
 
-            // إعدادات المظهر
+            _themeCard(),
 
-            Container(
-              decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.palette_outlined,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 12),
-                        const Text(
-                          'المظهر',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
-                        ),
-                      ],
-                    ),
+            const SizedBox(height: 25),
 
-                    const SizedBox(height: 15),
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _ThemeOption(
-                            title: 'فاتح',
-                            icon: Icons.light_mode_outlined,
-                            selected: AppTheme.mode.value ==
-                                ThemeMode.light,
-                            onTap: () {
-                              AppTheme.mode.value = ThemeMode.light;
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _ThemeOption(
-                            title: 'داكن',
-                            icon: Icons.dark_mode_outlined,
-                            selected: AppTheme.mode.value ==
-                                ThemeMode.dark,
-                            onTap: () {
-                              AppTheme.mode.value = ThemeMode.dark;
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          AppTheme.mode.value = ThemeMode.system;
-                        },
-                        icon: const Icon(
-                          Icons.settings_suggest_outlined,
-                          size: 18,
-                        ),
-                        label: const Text('حسب إعدادات الجهاز'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            const Text(
+              'النسخ الاحتياطي',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
+            const SizedBox(height: 13),
+
+            _backupCard(),
 
             const SizedBox(height: 25),
 
             const Text(
               'معلومات التطبيق',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
-
             const SizedBox(height: 13),
 
+            _informationCard(),
+
+            const SizedBox(height: 25),
+
             Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(15),
               decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(15),
+                color: Colors.orange.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: Colors.orange.withValues(alpha: 0.35),
+                ),
               ),
-              child: Column(
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ListTile(
-                    leading: Icon(
-                      Icons.mail_outline_rounded,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    title: const Text(
-                      'اتصل بنا',
-                      style: TextStyle(fontSize: 14),
-                    ),
-                    trailing: const Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: 15,
-                    ),
-                    onTap: () {
-                      _showMessage(
-                        context,
-                        'سيتم إعداد صفحة التواصل لاحقاً',
-                      );
-                    },
-                  ),
-
-                  Divider(
-                    height: 1,
-                    indent: 16,
-                    endIndent: 16,
-                    color: Theme.of(context).dividerColor,
-                  ),
-
-                  const ListTile(
-                    leading: Icon(Icons.info_outline_rounded),
-                    title: Text(
-                      'إصدار التطبيق',
-                      style: TextStyle(fontSize: 14),
-                    ),
-                    trailing: Text(
-                      '1.0',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                      ),
+                  Icon(Icons.warning_amber_rounded, color: Colors.orange),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'تنبيه مهم: الحسابات محفوظة على هذا الجهاز فقط. '
+                      'حذف التطبيق أو مسح بياناته قد يؤدي إلى فقدان '
+                      'الحسابات. أنشئ نسخة احتياطية واحتفظ بها في مكان آمن.',
+                      style: TextStyle(fontSize: 12, height: 1.6),
                     ),
                   ),
                 ],
@@ -1179,21 +1375,15 @@ class AccountPage extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.bold,
-                  color: Theme.of(context)
-                      .colorScheme.onSurfaceVariant,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
-
             const SizedBox(height: 5),
-
             const Center(
               child: Text(
                 'Your Anime World',
-                style: TextStyle(
-                  color: Colors.grey,
-                  fontSize: 11,
-                ),
+                style: TextStyle(color: Colors.grey, fontSize: 11),
               ),
             ),
           ],
@@ -1202,14 +1392,600 @@ class AccountPage extends StatelessWidget {
     );
   }
 
-  void _showMessage(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
+  Widget _accountCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: loading
+          ? const Padding(
+              padding: EdgeInsets.all(20),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          : user == null
+              ? Column(
+                  children: [
+                    _avatar(),
+                    const SizedBox(height: 13),
+                    const Text(
+                      'مرحباً بك في Anime Zone',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'أنشئ حساباً أو سجّل الدخول للمتابعة',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton(
+                        onPressed: () => _openAuthentication(register: true),
+                        child: const Text('إنشاء حساب'),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: OutlinedButton(
+                        onPressed: () => _openAuthentication(register: false),
+                        child: const Text('تسجيل الدخول'),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  children: [
+                    _avatar(),
+                    const SizedBox(height: 13),
+                    Text(
+                      user!.name,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '@${user!.username}',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      user!.email,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: OutlinedButton.icon(
+                        onPressed: _logout,
+                        icon: const Icon(Icons.logout_rounded),
+                        label: const Text('تسجيل الخروج'),
+                      ),
+                    ),
+                  ],
+                ),
+    );
+  }
+
+  Widget _avatar() {
+    return Container(
+      width: 76,
+      height: 76,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        Icons.person_outline_rounded,
+        size: 39,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    );
+  }
+
+  Widget _themeCard() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.palette_outlined,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 12),
+                const Text(
+                  'المظهر',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+              ],
+            ),
+            const SizedBox(height: 15),
+            Row(
+              children: [
+                Expanded(
+                  child: _ThemeOption(
+                    title: 'فاتح',
+                    icon: Icons.light_mode_outlined,
+                    selected: AppTheme.mode.value == ThemeMode.light,
+                    onTap: () => AppTheme.mode.value = ThemeMode.light,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ThemeOption(
+                    title: 'داكن',
+                    icon: Icons.dark_mode_outlined,
+                    selected: AppTheme.mode.value == ThemeMode.dark,
+                    onTap: () => AppTheme.mode.value = ThemeMode.dark,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => AppTheme.mode.value = ThemeMode.system,
+                icon: const Icon(Icons.settings_suggest_outlined, size: 18),
+                label: const Text('حسب إعدادات الجهاز'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _backupCard() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Column(
+        children: [
+          ListTile(
+            leading: Icon(
+              Icons.upload_file_rounded,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('تصدير نسخة احتياطية'),
+            subtitle: const Text('حفظ بيانات الحسابات في ملف'),
+            trailing: const Icon(Icons.arrow_back_ios_new_rounded, size: 15),
+            onTap: working ? null : _exportBackup,
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: Theme.of(context).dividerColor,
+          ),
+          ListTile(
+            leading: Icon(
+              Icons.restore_rounded,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('استعادة نسخة احتياطية'),
+            subtitle: const Text('استرجاع الحسابات من ملف سابق'),
+            trailing: const Icon(Icons.arrow_back_ios_new_rounded, size: 15),
+            onTap: working ? null : _importBackup,
+          ),
+          if (working)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: LinearProgressIndicator(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _informationCard() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Column(
+        children: [
+          ListTile(
+            leading: Icon(
+              Icons.mail_outline_rounded,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('اتصل بنا', style: TextStyle(fontSize: 14)),
+            trailing: const Icon(Icons.arrow_back_ios_new_rounded, size: 15),
+            onTap: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('سيتم إعداد صفحة التواصل لاحقاً'),
+                ),
+              );
+            },
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: Theme.of(context).dividerColor,
+          ),
+          const ListTile(
+            leading: Icon(Icons.info_outline_rounded),
+            title: Text('إصدار التطبيق', style: TextStyle(fontSize: 14)),
+            trailing: Text(
+              '1.0',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
+// ============================================================
+// شاشة إنشاء الحساب وتسجيل الدخول
+// ============================================================
+
+class AuthPage extends StatefulWidget {
+  final bool register;
+
+  const AuthPage({super.key, required this.register});
+
+  @override
+  State<AuthPage> createState() => _AuthPageState();
+}
+
+class _AuthPageState extends State<AuthPage> {
+  final formKey = GlobalKey<FormState>();
+
+  final nameController = TextEditingController();
+  final usernameController = TextEditingController();
+  final emailController = TextEditingController();
+  final passwordController = TextEditingController();
+
+  late bool isRegister;
+  bool obscurePassword = true;
+  bool working = false;
+
+  @override
+  void initState() {
+    super.initState();
+    isRegister = widget.register;
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    usernameController.dispose();
+    emailController.dispose();
+    passwordController.dispose();
+    super.dispose();
+  }
+
+  String? _validateName(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'يرجى إدخال الاسم';
+    }
+
+    if (value.trim().length < 2) {
+      return 'الاسم قصير جداً';
+    }
+
+    return null;
+  }
+
+  String? _validateUsername(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'يرجى إدخال اسم المستخدم';
+    }
+
+    final username = value.trim();
+
+    if (username.length < 3 || username.length > 20) {
+      return 'اسم المستخدم يجب أن يكون بين 3 و20 حرفاً';
+    }
+
+    if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(username)) {
+      return 'استخدم الأحرف الإنجليزية والأرقام والشرطة السفلية فقط';
+    }
+
+    return null;
+  }
+
+  String? _validateEmail(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'يرجى إدخال البريد الإلكتروني';
+    }
+
+    if (!RegExp(
+      r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+    ).hasMatch(value.trim())) {
+      return 'البريد الإلكتروني غير صالح';
+    }
+
+    return null;
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'يرجى إدخال كلمة المرور';
+    }
+
+    if (value.length < 8) {
+      return 'كلمة المرور يجب أن تكون 8 أحرف على الأقل';
+    }
+
+    return null;
+  }
+
+  Future<void> _submit() async {
+    if (!formKey.currentState!.validate()) return;
+
+    setState(() => working = true);
+
+    try {
+      final AccountUser result;
+
+      if (isRegister) {
+        result = await LocalAccountService.instance.register(
+          name: nameController.text,
+          username: usernameController.text,
+          email: emailController.text,
+          password: passwordController.text,
+        );
+      } else {
+        result = await LocalAccountService.instance.login(
+          identifier: emailController.text,
+          password: passwordController.text,
+        );
+      }
+
+      if (!mounted) return;
+
+      Navigator.pop(context, result);
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isRegister ? 'إنشاء حساب' : 'تسجيل الدخول'),
+        centerTitle: true,
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: Form(
+              key: formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 75,
+                    height: 75,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.person_outline_rounded,
+                      size: 40,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    isRegister ? 'أنشئ حسابك الجديد' : 'مرحباً بعودتك',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    isRegister
+                        ? 'أدخل بياناتك لإنشاء حساب على هذا الجهاز'
+                        : 'أدخل بريدك الإلكتروني أو اسم المستخدم',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+
+                  if (isRegister) ...[
+                    TextFormField(
+                      controller: nameController,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'الاسم',
+                        prefixIcon: Icon(Icons.person_outline),
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: _validateName,
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: usernameController,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم المستخدم',
+                        hintText: 'مثال: anime_user',
+                        prefixIcon: Icon(Icons.alternate_email_rounded),
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: _validateUsername,
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  TextFormField(
+                    controller: emailController,
+                    keyboardType: isRegister
+                        ? TextInputType.emailAddress
+                        : TextInputType.text,
+                    textInputAction: TextInputAction.next,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      labelText: isRegister
+                          ? 'البريد الإلكتروني'
+                          : 'البريد الإلكتروني أو اسم المستخدم',
+                      prefixIcon: const Icon(Icons.email_outlined),
+                      border: const OutlineInputBorder(),
+                    ),
+                    validator: isRegister ? _validateEmail : (value) {
+                      if (value == null || value.trim().isEmpty) {
+                        return 'يرجى إدخال البريد أو اسم المستخدم';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  TextFormField(
+                    controller: passwordController,
+                    obscureText: obscurePassword,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: 'كلمة المرور',
+                      prefixIcon: const Icon(Icons.lock_outline_rounded),
+                      suffixIcon: IconButton(
+                        onPressed: () {
+                          setState(() => obscurePassword = !obscurePassword);
+                        },
+                        icon: Icon(
+                          obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
+                      border: const OutlineInputBorder(),
+                    ),
+                    validator: _validatePassword,
+                  ),
+
+                  if (isRegister) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 25),
+
+                  SizedBox(
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: working ? null : _submit,
+                      child: working
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              isRegister ? 'إنشاء الحساب' : 'تسجيل الدخول',
+                            ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  TextButton(
+                    onPressed: working
+                        ? null
+                        : () {
+                            setState(() {
+                              isRegister = !isRegister;
+                              formKey.currentState?.reset();
+                            });
+                          },
+                    child: Text(
+                      isRegister
+                          ? 'لديك حساب بالفعل؟ سجّل الدخول'
+                          : 'ليس لديك حساب؟ أنشئ حساباً',
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  if (isRegister)
+                    Text(
+                      'الحساب محلي ومحفوظ على هذا الجهاز فقط.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
 // خيارات المظهر
+// ============================================================
 
 class _ThemeOption extends StatelessWidget {
   final String title;
@@ -1239,26 +2015,19 @@ class _ThemeOption extends StatelessWidget {
               : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: selected
-                ? primary
-                : Theme.of(context).dividerColor,
+            color: selected ? primary : Theme.of(context).dividerColor,
             width: selected ? 1.5 : 1,
           ),
         ),
         child: Column(
           children: [
-            Icon(
-              icon,
-              color: selected ? primary : null,
-              size: 24,
-            ),
+            Icon(icon, color: selected ? primary : null, size: 24),
             const SizedBox(height: 7),
             Text(
               title,
               style: TextStyle(
                 fontSize: 13,
-                fontWeight:
-                    selected ? FontWeight.bold : FontWeight.normal,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                 color: selected ? primary : null,
               ),
             ),
