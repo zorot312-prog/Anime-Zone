@@ -36,9 +36,10 @@ jobs:
       - name: Install account dependencies
         run: |
           flutter pub add cryptography
-          flutter pub add file_picker
+          flutter pub add file_picker:10.3.10
           flutter pub add shared_preferences
           flutter pub add sqflite
+          flutter pub add path
 
       - name: Install dependencies
         run: flutter pub get
