@@ -2364,3 +2364,268 @@ class _ThemeOption extends StatelessWidget {
     );
   }
 }
+
+class AdminDashboardPage extends StatelessWidget {
+  const AdminDashboardPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'لوحة الإدارة',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        centerTitle: true,
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'مرحباً بك في لوحة الإدارة',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'إدارة محتوى Anime Zone ومستخدمي التطبيق',
+                style: TextStyle(
+                  color: colorScheme.onSurfaceVariant,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 24),
+
+              const Text(
+                'الإحصائيات',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 13),
+
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 1.45,
+                children: const [
+                  _AdminStatCard(
+                    title: 'إجمالي المستخدمين',
+                    value: '—',
+                    icon: Icons.people_alt_outlined,
+                  ),
+                  _AdminStatCard(
+                    title: 'المستخدمون النشطون',
+                    value: '—',
+                    icon: Icons.person_outline,
+                  ),
+                  _AdminStatCard(
+                    title: 'إجمالي الأنميات',
+                    value: '—',
+                    icon: Icons.movie_outlined,
+                  ),
+                  _AdminStatCard(
+                    title: 'المواسم والحلقات',
+                    value: '—',
+                    icon: Icons.video_library_outlined,
+                  ),
+                  _AdminStatCard(
+                    title: 'إجمالي المشاهدات',
+                    value: '—',
+                    icon: Icons.visibility_outlined,
+                  ),
+                  _AdminStatCard(
+                    title: 'الأكثر مشاهدة',
+                    value: '—',
+                    icon: Icons.trending_up_rounded,
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 28),
+
+              const Text(
+                'إدارة التطبيق',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 13),
+
+              const _AdminMenuItem(
+                icon: Icons.movie_creation_outlined,
+                title: 'إدارة الأنميات',
+                subtitle: 'إضافة وتعديل وحذف الأنميات',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.video_library_outlined,
+                title: 'المواسم والحلقات',
+                subtitle: 'إدارة المواسم وإضافة الحلقات',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.cloud_upload_outlined,
+                title: 'رفع الفيديوهات',
+                subtitle: 'رفع ملفات الحلقات وإدارتها',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.schedule_outlined,
+                title: 'جدولة الحلقات',
+                subtitle: 'تحديد مواعيد نشر الحلقات',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.people_outline_rounded,
+                title: 'إدارة المستخدمين',
+                subtitle: 'عرض الحسابات وإدارة الحظر',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.notifications_outlined,
+                title: 'الإشعارات',
+                subtitle: 'إرسال إشعارات لجميع المستخدمين',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.comment_outlined,
+                title: 'التعليقات والتقييمات',
+                subtitle: 'مراجعة التعليقات والتقييمات',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.category_outlined,
+                title: 'التصنيفات والحالات',
+                subtitle: 'إدارة أنواع الأنمي وحالاته',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.lightbulb_outline_rounded,
+                title: 'طلبات الأنمي',
+                subtitle: 'مراجعة اقتراحات المستخدمين',
+              ),
+              const _AdminMenuItem(
+                icon: Icons.report_gmailerrorred_outlined,
+                title: 'البلاغات والمشكلات',
+                subtitle: 'متابعة البلاغات والمشكلات',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AdminStatCard extends StatelessWidget {
+  final String title;
+  final String value;
+  final IconData icon;
+
+  const _AdminStatCard({
+    required this.title,
+    required this.value,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Icon(icon, color: scheme.primary, size: 25),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AdminMenuItem extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  const _AdminMenuItem({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 15,
+          vertical: 5,
+        ),
+        leading: Container(
+          width: 43,
+          height: 43,
+          decoration: BoxDecoration(
+            color: scheme.primary.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: scheme.primary),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: const TextStyle(fontSize: 11),
+        ),
+        trailing: const Icon(
+          Icons.arrow_back_ios_new_rounded,
+          size: 15,
+        ),
+        onTap: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$title — سيتم تنفيذ القسم')),
+          );
+        },
+      ),
+    );
+  }
+}
