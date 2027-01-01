@@ -91,7 +91,7 @@ const List<Anime> completedAnime = [];
 const List<Anime> upcomingAnime = [];
 
 // ============================================================
-// قاعدة بيانات الحسابات المحلية
+// نموذج الحساب
 // ============================================================
 
 class AccountUser {
@@ -99,12 +99,16 @@ class AccountUser {
   final String name;
   final String username;
   final String email;
+  final String? avatar;
+  final String? nameChangedAt;
 
   const AccountUser({
     required this.id,
     required this.name,
     required this.username,
     required this.email,
+    this.avatar,
+    this.nameChangedAt,
   });
 
   factory AccountUser.fromMap(Map<String, Object?> map) {
@@ -113,9 +117,30 @@ class AccountUser {
       name: map['name'] as String,
       username: map['username'] as String,
       email: map['email'] as String,
+      avatar: map['avatar'] as String?,
+      nameChangedAt: map['name_changed_at'] as String?,
+    );
+  }
+
+  AccountUser copyWith({
+    String? name,
+    String? avatar,
+    String? nameChangedAt,
+  }) {
+    return AccountUser(
+      id: id,
+      name: name ?? this.name,
+      username: username,
+      email: email,
+      avatar: avatar ?? this.avatar,
+      nameChangedAt: nameChangedAt ?? this.nameChangedAt,
     );
   }
 }
+
+// ============================================================
+// قاعدة بيانات الحسابات
+// ============================================================
 
 class LocalAccountService {
   LocalAccountService._();
@@ -135,12 +160,12 @@ class LocalAccountService {
   Future<Database> get database async {
     if (_database != null) return _database!;
 
-    final databaseDirectory = await getDatabasesPath();
-    final databasePath = p.join(databaseDirectory, 'anime_zone.db');
+    final directory = await getDatabasesPath();
+    final path = p.join(directory, 'anime_zone.db');
 
     _database = await openDatabase(
-      databasePath,
-      version: 1,
+      path,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users (
@@ -150,9 +175,19 @@ class LocalAccountService {
             email TEXT NOT NULL COLLATE NOCASE UNIQUE,
             salt TEXT NOT NULL,
             password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            avatar TEXT,
+            name_changed_at TEXT
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute('ALTER TABLE users ADD COLUMN avatar TEXT');
+          await db.execute(
+            'ALTER TABLE users ADD COLUMN name_changed_at TEXT',
+          );
+        }
       },
     );
 
@@ -216,6 +251,8 @@ class LocalAccountService {
       'salt': base64Encode(salt),
       'password_hash': passwordHash,
       'created_at': DateTime.now().toIso8601String(),
+      'avatar': null,
+      'name_changed_at': null,
     });
 
     await _saveSession(id);
@@ -248,7 +285,6 @@ class LocalAccountService {
 
     final user = results.first;
     final salt = base64Decode(user['salt'] as String);
-
     final enteredHash = await _hashPassword(password, salt);
     final savedHash = user['password_hash'] as String;
 
@@ -302,6 +338,108 @@ class LocalAccountService {
     return AccountUser.fromMap(results.first);
   }
 
+  Future<AccountUser> updateAvatar(
+    int userId,
+    Uint8List imageBytes,
+  ) async {
+    if (imageBytes.length > 5 * 1024 * 1024) {
+      throw Exception('حجم الصورة يجب ألا يتجاوز 5 ميجابايت');
+    }
+
+    final db = await database;
+    final encodedImage = base64Encode(imageBytes);
+
+    await db.update(
+      'users',
+      {'avatar': encodedImage},
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+
+    final results = await db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+
+    return AccountUser.fromMap(results.first);
+  }
+
+  Future<AccountUser> updateName(
+    int userId,
+    String newName,
+  ) async {
+    final cleanName = newName.trim();
+
+    if (cleanName.length < 2) {
+      throw Exception('الاسم يجب أن يتكون من حرفين على الأقل');
+    }
+
+    if (cleanName.length > 30) {
+      throw Exception('الاسم طويل جداً، الحد الأقصى 30 حرفاً');
+    }
+
+    final db = await database;
+
+    final results = await db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+
+    if (results.isEmpty) {
+      throw Exception('الحساب غير موجود');
+    }
+
+    final user = AccountUser.fromMap(results.first);
+
+    if (user.name == cleanName) {
+      throw Exception('لم يتم تغيير الاسم');
+    }
+
+    final now = DateTime.now();
+    final lastChanged = user.nameChangedAt == null
+        ? null
+        : DateTime.tryParse(user.nameChangedAt!);
+
+    if (lastChanged != null) {
+      final nextAllowed = lastChanged.add(const Duration(days: 7));
+
+      if (now.isBefore(nextAllowed)) {
+        final remaining = nextAllowed.difference(now);
+        final days = remaining.inDays;
+        final hours = remaining.inHours % 24;
+
+        throw Exception(
+          days > 0
+              ? 'يمكنك تغيير اسمك بعد $days يوم و$hours ساعة'
+              : 'يمكنك تغيير اسمك بعد $hours ساعة',
+        );
+      }
+    }
+
+    await db.update(
+      'users',
+      {
+        'name': cleanName,
+        'name_changed_at': now.toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+
+    final updated = await db.query(
+      'users',
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+
+    return AccountUser.fromMap(updated.first);
+  }
+
   Future<void> logout() async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.remove(_sessionKey);
@@ -350,8 +488,7 @@ class LocalAccountService {
       throw Exception('لم يتم اختيار ملف');
     }
 
-    final file = result.files.first;
-    final bytes = file.bytes;
+    final bytes = result.files.first.bytes;
 
     if (bytes == null) {
       throw Exception('تعذر قراءة الملف');
@@ -387,9 +524,14 @@ class LocalAccountService {
       await transaction.delete('users');
 
       for (final item in users) {
+        final map = Map<String, Object?>.from(item as Map);
+
+        map.putIfAbsent('avatar', () => null);
+        map.putIfAbsent('name_changed_at', () => null);
+
         await transaction.insert(
           'users',
-          Map<String, Object?>.from(item as Map),
+          map,
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
@@ -1188,6 +1330,141 @@ class _AccountPageState extends State<AccountPage> {
     setState(() => user = result);
   }
 
+  Future<void> _pickAvatar() async {
+    if (user == null || working) return;
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: false,
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return;
+
+      final bytes = result.files.first.bytes;
+
+      if (bytes == null) {
+        _message('تعذر قراءة الصورة');
+        return;
+      }
+
+      if (bytes.length > 5 * 1024 * 1024) {
+        _message('حجم الصورة يجب ألا يتجاوز 5 ميجابايت');
+        return;
+      }
+
+      setState(() => working = true);
+
+      final updated = await LocalAccountService.instance.updateAvatar(
+        user!.id,
+        bytes,
+      );
+
+      if (!mounted) return;
+
+      setState(() => user = updated);
+      _message('تم تحديث الصورة الشخصية بنجاح');
+    } catch (error) {
+      if (mounted) _message(_cleanError(error));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> _editName() async {
+    if (user == null || working) return;
+
+    final controller = TextEditingController(text: user!.name);
+
+    final lastChanged = user!.nameChangedAt == null
+        ? null
+        : DateTime.tryParse(user!.nameChangedAt!);
+
+    final canChange = lastChanged == null ||
+        !DateTime.now().isBefore(
+          lastChanged.add(const Duration(days: 7)),
+        );
+
+    if (!canChange) {
+      final nextAllowed = lastChanged!.add(const Duration(days: 7));
+      final remaining = nextAllowed.difference(DateTime.now());
+
+      _message(
+        remaining.inDays > 0
+            ? 'يمكنك تغيير الاسم بعد ${remaining.inDays} يوم و${remaining.inHours % 24} ساعة'
+            : 'يمكنك تغيير الاسم بعد ${remaining.inHours} ساعة',
+      );
+
+      controller.dispose();
+      return;
+    }
+
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('تغيير الاسم'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'يمكنك تغيير اسمك مرة واحدة كل 7 أيام.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                maxLength: 30,
+                decoration: const InputDecoration(
+                  labelText: 'الاسم الجديد',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, controller.text.trim());
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        );
+      },
+    );
+
+    controller.dispose();
+
+    if (newName == null || newName.isEmpty) return;
+
+    setState(() => working = true);
+
+    try {
+      final updated = await LocalAccountService.instance.updateName(
+        user!.id,
+        newName,
+      );
+
+      if (!mounted) return;
+
+      setState(() => user = updated);
+      _message('تم تغيير اسمك بنجاح');
+    } catch (error) {
+      if (mounted) _message(_cleanError(error));
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
   Future<void> _logout() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1305,41 +1582,29 @@ class _AccountPageState extends State<AccountPage> {
               ),
             ),
             const SizedBox(height: 28),
-
             _accountCard(),
-
             const SizedBox(height: 30),
-
             const Text(
               'الإعدادات',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 13),
-
             _themeCard(),
-
             const SizedBox(height: 25),
-
             const Text(
               'النسخ الاحتياطي',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 13),
-
             _backupCard(),
-
             const SizedBox(height: 25),
-
             const Text(
               'معلومات التطبيق',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 13),
-
             _informationCard(),
-
             const SizedBox(height: 25),
-
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(15),
@@ -1366,9 +1631,7 @@ class _AccountPageState extends State<AccountPage> {
                 ],
               ),
             ),
-
             const SizedBox(height: 25),
-
             Center(
               child: Text(
                 'Anime Zone',
@@ -1412,7 +1675,10 @@ class _AccountPageState extends State<AccountPage> {
                     const SizedBox(height: 13),
                     const Text(
                       'مرحباً بك في Anime Zone',
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -1447,14 +1713,33 @@ class _AccountPageState extends State<AccountPage> {
                   children: [
                     _avatar(),
                     const SizedBox(height: 13),
-                    Text(
-                      user!.name,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            user!.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        IconButton(
+                          onPressed: working ? null : _editName,
+                          tooltip: 'تغيير الاسم',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.edit_rounded,
+                            size: 19,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 2),
                     Text(
                       '@${user!.username}',
                       style: TextStyle(
@@ -1486,18 +1771,69 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Widget _avatar() {
-    return Container(
-      width: 76,
-      height: 76,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
-        shape: BoxShape.circle,
+    final hasImage = user?.avatar != null && user!.avatar!.isNotEmpty;
+
+    return Center(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary.withValues(
+                    alpha: 0.12,
+                  ),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Theme.of(context).colorScheme.primary.withValues(
+                      alpha: 0.45,
+                    ),
+                width: 2,
+              ),
+            ),
+            child: ClipOval(
+              child: hasImage
+                  ? Image.memory(
+                      base64Decode(user!.avatar!),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => _defaultAvatar(),
+                    )
+                  : _defaultAvatar(),
+            ),
+          ),
+          if (user != null)
+            Positioned(
+              bottom: -2,
+              left: -3,
+              child: Material(
+                color: Theme.of(context).colorScheme.primary,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  onTap: working ? null : _pickAvatar,
+                  customBorder: const CircleBorder(),
+                  child: const SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: Icon(
+                      Icons.camera_alt_rounded,
+                      size: 17,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
-      child: Icon(
-        Icons.person_outline_rounded,
-        size: 39,
-        color: Theme.of(context).colorScheme.primary,
-      ),
+    );
+  }
+
+  Widget _defaultAvatar() {
+    return Icon(
+      Icons.person_outline_rounded,
+      size: 43,
+      color: Theme.of(context).colorScheme.primary,
     );
   }
 
@@ -1724,9 +2060,8 @@ class _AuthPageState extends State<AuthPage> {
       return 'يرجى إدخال البريد الإلكتروني';
     }
 
-    if (!RegExp(
-      r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
-    ).hasMatch(value.trim())) {
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+        .hasMatch(value.trim())) {
       return 'البريد الإلكتروني غير صالح';
     }
 
@@ -1839,7 +2174,6 @@ class _AuthPageState extends State<AuthPage> {
                     ),
                   ),
                   const SizedBox(height: 30),
-
                   if (isRegister) ...[
                     TextFormField(
                       controller: nameController,
@@ -1865,7 +2199,6 @@ class _AuthPageState extends State<AuthPage> {
                     ),
                     const SizedBox(height: 16),
                   ],
-
                   TextFormField(
                     controller: emailController,
                     keyboardType: isRegister
@@ -1880,15 +2213,16 @@ class _AuthPageState extends State<AuthPage> {
                       prefixIcon: const Icon(Icons.email_outlined),
                       border: const OutlineInputBorder(),
                     ),
-                    validator: isRegister ? _validateEmail : (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return 'يرجى إدخال البريد أو اسم المستخدم';
-                      }
-                      return null;
-                    },
+                    validator: isRegister
+                        ? _validateEmail
+                        : (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'يرجى إدخال البريد أو اسم المستخدم';
+                            }
+                            return null;
+                          },
                   ),
                   const SizedBox(height: 16),
-
                   TextFormField(
                     controller: passwordController,
                     obscureText: obscurePassword,
@@ -1911,7 +2245,6 @@ class _AuthPageState extends State<AuthPage> {
                     ),
                     validator: _validatePassword,
                   ),
-
                   if (isRegister) ...[
                     const SizedBox(height: 10),
                     Text(
@@ -1922,9 +2255,7 @@ class _AuthPageState extends State<AuthPage> {
                       ),
                     ),
                   ],
-
                   const SizedBox(height: 25),
-
                   SizedBox(
                     height: 50,
                     child: FilledButton(
@@ -1943,9 +2274,7 @@ class _AuthPageState extends State<AuthPage> {
                             ),
                     ),
                   ),
-
                   const SizedBox(height: 18),
-
                   TextButton(
                     onPressed: working
                         ? null
@@ -1961,9 +2290,7 @@ class _AuthPageState extends State<AuthPage> {
                           : 'ليس لديك حساب؟ أنشئ حساباً',
                     ),
                   ),
-
                   const SizedBox(height: 18),
-
                   if (isRegister)
                     Text(
                       'الحساب محلي ومحفوظ على هذا الجهاز فقط.',
