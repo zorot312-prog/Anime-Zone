@@ -40,6 +40,8 @@ jobs:
           flutter pub add shared_preferences
           flutter pub add sqflite
           flutter pub add path
+          flutter pub add image_picker
+          flutter pub add path_provider
 
       - name: Install dependencies
         run: flutter pub get
