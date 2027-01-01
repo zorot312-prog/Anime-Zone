@@ -11,8 +11,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await Supabase.initialize(
+    url: 'https://dkfzqmdoqppzrbsulnkl.supabase.co',
+    anonKey: 'sb_publishable_kgdgpuj6TGfDICai7Fr6AA_B1DuWJmR',
+  );
+
   runApp(const AnimeZoneApp());
 }
 
@@ -2628,5 +2634,34 @@ class _AdminMenuItem extends StatelessWidget {
         },
       ),
     );
+  }
+}
+
+class AdminAccessService {
+  static Future<bool> verifyAdmin({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      final supabase = Supabase.instance.client;
+
+      final response = await supabase.auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
+
+      final userId = response.user?.id;
+      if (userId == null) return false;
+
+      final profile = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', userId)
+          .maybeSingle();
+
+      return profile?['role'] == 'admin';
+    } catch (e) {
+      return false;
+    }
   }
 }
