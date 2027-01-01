@@ -6,37 +6,49 @@ void main() {
   runApp(const AnimeZoneApp());
 }
 
+// إعداد المظهر
+
+class AppTheme {
+  static final ValueNotifier<ThemeMode> mode =
+      ValueNotifier(ThemeMode.system);
+}
+
 class AnimeZoneApp extends StatelessWidget {
   const AnimeZoneApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Anime Zone',
-      themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: const Color(0xFFF7F8FA),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3478F6),
-          brightness: Brightness.light,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF101318),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3478F6),
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: const Directionality(
-        textDirection: TextDirection.rtl,
-        child: MainScreen(),
-      ),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: AppTheme.mode,
+      builder: (context, mode, child) {
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'Anime Zone',
+          themeMode: mode,
+          theme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.light,
+            scaffoldBackgroundColor: const Color(0xFFF7F8FA),
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFF3478F6),
+              brightness: Brightness.light,
+            ),
+          ),
+          darkTheme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            scaffoldBackgroundColor: const Color(0xFF101318),
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFF3478F6),
+              brightness: Brightness.dark,
+            ),
+          ),
+          home: const Directionality(
+            textDirection: TextDirection.rtl,
+            child: MainScreen(),
+          ),
+        );
+      },
     );
   }
 }
@@ -62,6 +74,8 @@ const List<Anime> latestEpisodes = [];
 const List<Anime> seasonalAnime = [];
 const List<Anime> completedAnime = [];
 const List<Anime> upcomingAnime = [];
+
+// التنقل الرئيسي
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -89,9 +103,7 @@ class _MainScreenState extends State<MainScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: selectedIndex,
         onDestinationSelected: (index) {
-          setState(() {
-            selectedIndex = index;
-          });
+          setState(() => selectedIndex = index);
         },
         destinations: const [
           NavigationDestination(
@@ -252,9 +264,7 @@ class _FeaturedSectionState extends State<FeaturedSection> {
                 controller: controller,
                 itemCount: featuredAnime.length,
                 onPageChanged: (index) {
-                  setState(() {
-                    currentPage = index;
-                  });
+                  setState(() => currentPage = index);
                 },
                 itemBuilder: (context, index) {
                   return FeaturedCard(
@@ -304,8 +314,11 @@ class EmptyFeatured extends StatelessWidget {
         child: const Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.movie_creation_outlined,
-                size: 42, color: Colors.grey),
+            Icon(
+              Icons.movie_creation_outlined,
+              size: 42,
+              color: Colors.grey,
+            ),
             SizedBox(height: 10),
             Text(
               'سيتم عرض أحدث الأنميات هنا',
@@ -430,8 +443,11 @@ class AnimeSection extends StatelessWidget {
             ),
             child: const Column(
               children: [
-                Icon(Icons.video_library_outlined,
-                    size: 30, color: Colors.grey),
+                Icon(
+                  Icons.video_library_outlined,
+                  size: 30,
+                  color: Colors.grey,
+                ),
                 SizedBox(height: 8),
                 Text(
                   'لا توجد أعمال مضافة حالياً',
@@ -506,7 +522,7 @@ class AnimePosterCard extends StatelessWidget {
   }
 }
 
-// صفحة التصفح المطورة فقط
+// صفحة التصفح - دون تغيير
 
 class BrowsePage extends StatefulWidget {
   const BrowsePage({super.key});
@@ -613,7 +629,6 @@ class _BrowsePageState extends State<BrowsePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 18),
-
             const Text(
               'تصفح الأنمي',
               style: TextStyle(
@@ -621,9 +636,7 @@ class _BrowsePageState extends State<BrowsePage> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-
             const SizedBox(height: 5),
-
             Text(
               'اكتشف عالمك المفضل من الأنمي',
               style: TextStyle(
@@ -632,9 +645,7 @@ class _BrowsePageState extends State<BrowsePage> {
                 fontSize: 13,
               ),
             ),
-
             const SizedBox(height: 20),
-
             TextField(
               controller: searchController,
               onChanged: (_) => setState(() {}),
@@ -657,9 +668,7 @@ class _BrowsePageState extends State<BrowsePage> {
                 ),
               ),
             ),
-
             const SizedBox(height: 22),
-
             const Text(
               'التصنيفات',
               style: TextStyle(
@@ -667,9 +676,7 @@ class _BrowsePageState extends State<BrowsePage> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-
             const SizedBox(height: 12),
-
             SizedBox(
               height: 40,
               child: ListView.separated(
@@ -679,22 +686,17 @@ class _BrowsePageState extends State<BrowsePage> {
                     const SizedBox(width: 8),
                 itemBuilder: (context, index) {
                   final genre = genres[index];
-
                   return ChoiceChip(
                     label: Text(genre),
                     selected: selectedGenre == genre,
                     onSelected: (_) {
-                      setState(() {
-                        selectedGenre = genre;
-                      });
+                      setState(() => selectedGenre = genre);
                     },
                   );
                 },
               ),
             ),
-
             const SizedBox(height: 20),
-
             Row(
               children: [
                 const Text(
@@ -704,9 +706,7 @@ class _BrowsePageState extends State<BrowsePage> {
                     fontSize: 15,
                   ),
                 ),
-
                 const SizedBox(width: 10),
-
                 Expanded(
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
@@ -720,16 +720,12 @@ class _BrowsePageState extends State<BrowsePage> {
                       }).toList(),
                       onChanged: (value) {
                         if (value == null) return;
-                        setState(() {
-                          selectedStatus = value;
-                        });
+                        setState(() => selectedStatus = value);
                       },
                     ),
                   ),
                 ),
-
                 const SizedBox(width: 12),
-
                 const Text(
                   'الترتيب',
                   style: TextStyle(
@@ -737,9 +733,7 @@ class _BrowsePageState extends State<BrowsePage> {
                     fontSize: 15,
                   ),
                 ),
-
                 const SizedBox(width: 8),
-
                 Expanded(
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
@@ -756,18 +750,14 @@ class _BrowsePageState extends State<BrowsePage> {
                       }).toList(),
                       onChanged: (value) {
                         if (value == null) return;
-                        setState(() {
-                          selectedSort = value;
-                        });
+                        setState(() => selectedSort = value);
                       },
                     ),
                   ),
                 ),
               ],
             ),
-
             const SizedBox(height: 20),
-
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -787,9 +777,7 @@ class _BrowsePageState extends State<BrowsePage> {
                 ),
               ],
             ),
-
             const SizedBox(height: 15),
-
             Expanded(
               child: animeList.isEmpty
                   ? Center(
@@ -904,21 +892,377 @@ class BrowseAnimeCard extends StatelessWidget {
   }
 }
 
-// صفحة الحساب - دون تغيير
+// صفحة حسابي - التصميم الجديد
 
 class AccountPage extends StatelessWidget {
   const AccountPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const SafeArea(
-      child: Center(
-        child: Text(
-          'حسابي',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 24, 18, 30),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'حسابي',
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 6),
+
+            Text(
+              'إدارة حسابك وإعدادات التطبيق',
+              style: TextStyle(
+                color: Theme.of(context)
+                    .colorScheme.onSurfaceVariant,
+                fontSize: 13,
+              ),
+            ),
+
+            const SizedBox(height: 28),
+
+            // بطاقة الحساب
+
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme.primary
+                          .withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.person_outline_rounded,
+                      size: 39,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+
+                  const SizedBox(height: 13),
+
+                  const Text(
+                    'مرحباً بك في Anime Zone',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 6),
+
+                  Text(
+                    'سجّل الدخول للاستمتاع بتجربة متكاملة',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context)
+                          .colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton(
+                      onPressed: () {
+                        _showMessage(
+                          context,
+                          'سيتم تجهيز إنشاء الحساب لاحقاً',
+                        );
+                      },
+                      child: const Text('إنشاء حساب'),
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: OutlinedButton(
+                      onPressed: () {
+                        _showMessage(
+                          context,
+                          'سيتم تجهيز تسجيل الدخول لاحقاً',
+                        );
+                      },
+                      child: const Text('تسجيل الدخول'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 30),
+
+            const Text(
+              'الإعدادات',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 13),
+
+            // إعدادات المظهر
+
+            Container(
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.palette_outlined,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 12),
+                        const Text(
+                          'المظهر',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 15),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _ThemeOption(
+                            title: 'فاتح',
+                            icon: Icons.light_mode_outlined,
+                            selected: AppTheme.mode.value ==
+                                ThemeMode.light,
+                            onTap: () {
+                              AppTheme.mode.value = ThemeMode.light;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _ThemeOption(
+                            title: 'داكن',
+                            icon: Icons.dark_mode_outlined,
+                            selected: AppTheme.mode.value ==
+                                ThemeMode.dark,
+                            onTap: () {
+                              AppTheme.mode.value = ThemeMode.dark;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          AppTheme.mode.value = ThemeMode.system;
+                        },
+                        icon: const Icon(
+                          Icons.settings_suggest_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('حسب إعدادات الجهاز'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 25),
+
+            const Text(
+              'معلومات التطبيق',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 13),
+
+            Container(
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      Icons.mail_outline_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: const Text(
+                      'اتصل بنا',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                    trailing: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      size: 15,
+                    ),
+                    onTap: () {
+                      _showMessage(
+                        context,
+                        'سيتم إعداد صفحة التواصل لاحقاً',
+                      );
+                    },
+                  ),
+
+                  Divider(
+                    height: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: Theme.of(context).dividerColor,
+                  ),
+
+                  const ListTile(
+                    leading: Icon(Icons.info_outline_rounded),
+                    title: Text(
+                      'إصدار التطبيق',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                    trailing: Text(
+                      '1.0',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 25),
+
+            Center(
+              child: Text(
+                'Anime Zone',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: Theme.of(context)
+                      .colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 5),
+
+            const Center(
+              child: Text(
+                'Your Anime World',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showMessage(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+}
+
+// خيارات المظهر
+
+class _ThemeOption extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ThemeOption({
+    required this.title,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 13),
+        decoration: BoxDecoration(
+          color: selected
+              ? primary.withValues(alpha: 0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? primary
+                : Theme.of(context).dividerColor,
+            width: selected ? 1.5 : 1,
           ),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              icon,
+              color: selected ? primary : null,
+              size: 24,
+            ),
+            const SizedBox(height: 7),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight:
+                    selected ? FontWeight.bold : FontWeight.normal,
+                color: selected ? primary : null,
+              ),
+            ),
+          ],
         ),
       ),
     );
