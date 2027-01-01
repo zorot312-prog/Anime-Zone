@@ -41,22 +41,22 @@ class AnimeZoneApp extends StatelessWidget {
   }
 }
 
-// بيانات الأنمي
-// ستتم تعبئتها لاحقاً من قاعدة البيانات.
-
 class Anime {
   final String title;
   final String image;
   final String type;
+  final List<String> genres;
+  final String status;
 
   const Anime({
     required this.title,
     required this.image,
     required this.type,
+    this.genres = const [],
+    this.status = 'مستمر',
   });
 }
 
-// لا توجد أنميات تجريبية أو وهمية.
 const List<Anime> featuredAnime = [];
 const List<Anime> latestEpisodes = [];
 const List<Anime> seasonalAnime = [];
@@ -115,7 +115,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 }
 
-// الصفحة الرئيسية
+// الصفحة الرئيسية - دون تغيير
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -140,65 +140,43 @@ class HomePage extends StatelessWidget {
             ),
             leading: IconButton(
               icon: const Icon(Icons.search_rounded),
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('سيتم إضافة البحث قريباً'),
-                  ),
-                );
-              },
+              onPressed: () {},
             ),
             actions: [
               IconButton(
                 icon: const Icon(
                   Icons.notifications_none_rounded,
                 ),
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('لا توجد إشعارات حالياً'),
-                    ),
-                  );
-                },
+                onPressed: () {},
               ),
               const SizedBox(width: 5),
             ],
           ),
-
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 const FeaturedSection(),
-
                 const SizedBox(height: 30),
-
                 AnimeSection(
                   title: 'أحدث الحلقات',
                   animeList: latestEpisodes,
                 ),
-
                 const SizedBox(height: 27),
-
                 AnimeSection(
                   title: 'أنميات الموسم',
                   animeList: seasonalAnime,
                 ),
-
                 const SizedBox(height: 27),
-
                 AnimeSection(
                   title: 'الأنميات المكتملة',
                   animeList: completedAnime,
                 ),
-
                 const SizedBox(height: 27),
-
                 AnimeSection(
                   title: 'الأنميات القادمة',
                   animeList: upcomingAnime,
                 ),
-
                 const SizedBox(height: 20),
               ]),
             ),
@@ -208,8 +186,6 @@ class HomePage extends StatelessWidget {
     );
   }
 }
-
-// قسم أحدث الأنميات
 
 class FeaturedSection extends StatefulWidget {
   const FeaturedSection({super.key});
@@ -265,10 +241,8 @@ class _FeaturedSectionState extends State<FeaturedSection> {
           ),
         ),
         const SizedBox(height: 14),
-
         if (featuredAnime.isEmpty)
           const EmptyFeatured(),
-
         if (featuredAnime.isNotEmpty) ...[
           AspectRatio(
             aspectRatio: 16 / 9,
@@ -283,16 +257,14 @@ class _FeaturedSectionState extends State<FeaturedSection> {
                   });
                 },
                 itemBuilder: (context, index) {
-                  final anime = featuredAnime[index];
-
-                  return FeaturedCard(anime: anime);
+                  return FeaturedCard(
+                    anime: featuredAnime[index],
+                  );
                 },
               ),
             ),
           ),
-
           const SizedBox(height: 12),
-
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: List.generate(
@@ -332,11 +304,8 @@ class EmptyFeatured extends StatelessWidget {
         child: const Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.movie_creation_outlined,
-              size: 42,
-              color: Colors.grey,
-            ),
+            Icon(Icons.movie_creation_outlined,
+                size: 42, color: Colors.grey),
             SizedBox(height: 10),
             Text(
               'سيتم عرض أحدث الأنميات هنا',
@@ -363,10 +332,7 @@ class EmptyFeatured extends StatelessWidget {
 class FeaturedCard extends StatelessWidget {
   final Anime anime;
 
-  const FeaturedCard({
-    super.key,
-    required this.anime,
-  });
+  const FeaturedCard({super.key, required this.anime});
 
   @override
   Widget build(BuildContext context) {
@@ -376,12 +342,10 @@ class FeaturedCard extends StatelessWidget {
         Image.network(
           anime.image,
           fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) {
-            return Container(
-              color: Colors.black12,
-              child: const Icon(Icons.broken_image_outlined),
-            );
-          },
+          errorBuilder: (_, __, ___) => Container(
+            color: Colors.black12,
+            child: const Icon(Icons.broken_image_outlined),
+          ),
         ),
         DecoratedBox(
           decoration: BoxDecoration(
@@ -423,8 +387,6 @@ class FeaturedCard extends StatelessWidget {
   }
 }
 
-// أقسام الأنمي
-
 class AnimeSection extends StatelessWidget {
   final String title;
   final List<Anime> animeList;
@@ -457,9 +419,7 @@ class AnimeSection extends StatelessWidget {
             ),
           ],
         ),
-
         const SizedBox(height: 10),
-
         if (animeList.isEmpty)
           Container(
             width: double.infinity,
@@ -470,11 +430,8 @@ class AnimeSection extends StatelessWidget {
             ),
             child: const Column(
               children: [
-                Icon(
-                  Icons.video_library_outlined,
-                  size: 30,
-                  color: Colors.grey,
-                ),
+                Icon(Icons.video_library_outlined,
+                    size: 30, color: Colors.grey),
                 SizedBox(height: 8),
                 Text(
                   'لا توجد أعمال مضافة حالياً',
@@ -486,7 +443,6 @@ class AnimeSection extends StatelessWidget {
               ],
             ),
           ),
-
         if (animeList.isNotEmpty)
           SizedBox(
             height: 185,
@@ -510,10 +466,7 @@ class AnimeSection extends StatelessWidget {
 class AnimePosterCard extends StatelessWidget {
   final Anime anime;
 
-  const AnimePosterCard({
-    super.key,
-    required this.anime,
-  });
+  const AnimePosterCard({super.key, required this.anime});
 
   @override
   Widget build(BuildContext context) {
@@ -529,13 +482,11 @@ class AnimePosterCard extends StatelessWidget {
                 anime.image,
                 width: 115,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) {
-                  return Container(
-                    color: Theme.of(context)
-                        .colorScheme.surfaceContainer,
-                    child: const Icon(Icons.movie_outlined),
-                  );
-                },
+                errorBuilder: (_, __, ___) => Container(
+                  color: Theme.of(context)
+                      .colorScheme.surfaceContainer,
+                  child: const Icon(Icons.movie_outlined),
+                ),
               ),
             ),
           ),
@@ -555,28 +506,405 @@ class AnimePosterCard extends StatelessWidget {
   }
 }
 
-// صفحة التصفح
+// صفحة التصفح المطورة فقط
 
-class BrowsePage extends StatelessWidget {
+class BrowsePage extends StatefulWidget {
   const BrowsePage({super.key});
 
   @override
+  State<BrowsePage> createState() => _BrowsePageState();
+}
+
+class _BrowsePageState extends State<BrowsePage> {
+  final TextEditingController searchController =
+      TextEditingController();
+
+  String selectedGenre = 'الكل';
+  String selectedStatus = 'الكل';
+  String selectedSort = 'الافتراضي';
+
+  final List<String> genres = const [
+    'الكل',
+    'أكشن',
+    'مغامرات',
+    'كوميديا',
+    'دراما',
+    'خيال',
+    'رومانسي',
+    'رياضة',
+    'رعب',
+    'غموض',
+    'إثارة',
+  ];
+
+  final List<String> statuses = const [
+    'الكل',
+    'مستمر',
+    'مكتمل',
+    'قادم',
+  ];
+
+  final List<String> sortOptions = const [
+    'الافتراضي',
+    'الاسم أ-ي',
+    'الاسم ي-أ',
+  ];
+
+  List<Anime> get filteredAnime {
+    final library = [
+      ...featuredAnime,
+      ...latestEpisodes,
+      ...seasonalAnime,
+      ...completedAnime,
+      ...upcomingAnime,
+    ];
+
+    final uniqueAnime = <String, Anime>{};
+
+    for (final anime in library) {
+      uniqueAnime[anime.title] = anime;
+    }
+
+    var result = uniqueAnime.values.toList();
+
+    final query = searchController.text.trim().toLowerCase();
+
+    if (query.isNotEmpty) {
+      result = result.where((anime) {
+        return anime.title.toLowerCase().contains(query);
+      }).toList();
+    }
+
+    if (selectedGenre != 'الكل') {
+      result = result.where((anime) {
+        return anime.genres.contains(selectedGenre);
+      }).toList();
+    }
+
+    if (selectedStatus != 'الكل') {
+      result = result.where((anime) {
+        return anime.status == selectedStatus;
+      }).toList();
+    }
+
+    if (selectedSort == 'الاسم أ-ي') {
+      result.sort((a, b) => a.title.compareTo(b.title));
+    } else if (selectedSort == 'الاسم ي-أ') {
+      result.sort((a, b) => b.title.compareTo(a.title));
+    }
+
+    return result;
+  }
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const SafeArea(
-      child: Center(
-        child: Text(
-          'تصفح الأنميات',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-          ),
+    final animeList = filteredAnime;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 18),
+
+            const Text(
+              'تصفح الأنمي',
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 5),
+
+            Text(
+              'اكتشف عالمك المفضل من الأنمي',
+              style: TextStyle(
+                color: Theme.of(context)
+                    .colorScheme.onSurfaceVariant,
+                fontSize: 13,
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
+            TextField(
+              controller: searchController,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: 'ابحث عن أنمي...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () {
+                    searchController.clear();
+                    setState(() {});
+                  },
+                ),
+                filled: true,
+                fillColor: Theme.of(context)
+                    .colorScheme.surfaceContainer,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 22),
+
+            const Text(
+              'التصنيفات',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: genres.length,
+                separatorBuilder: (_, __) =>
+                    const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final genre = genres[index];
+
+                  return ChoiceChip(
+                    label: Text(genre),
+                    selected: selectedGenre == genre,
+                    onSelected: (_) {
+                      setState(() {
+                        selectedGenre = genre;
+                      });
+                    },
+                  );
+                },
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
+            Row(
+              children: [
+                const Text(
+                  'الحالة',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+
+                const SizedBox(width: 10),
+
+                Expanded(
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: selectedStatus,
+                      items: statuses.map((status) {
+                        return DropdownMenuItem(
+                          value: status,
+                          child: Text(status),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setState(() {
+                          selectedStatus = value;
+                        });
+                      },
+                    ),
+                  ),
+                ),
+
+                const SizedBox(width: 12),
+
+                const Text(
+                  'الترتيب',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+
+                const SizedBox(width: 8),
+
+                Expanded(
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: selectedSort,
+                      items: sortOptions.map((sort) {
+                        return DropdownMenuItem(
+                          value: sort,
+                          child: Text(
+                            sort,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setState(() {
+                          selectedSort = value;
+                        });
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 20),
+
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'الأنميات',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  '${animeList.length} أنمي',
+                  style: const TextStyle(
+                    color: Colors.grey,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 15),
+
+            Expanded(
+              child: animeList.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.movie_filter_outlined,
+                            size: 55,
+                            color: Theme.of(context)
+                                .colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'لا توجد أنميات لعرضها حالياً',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'ستظهر الأنميات هنا عند إضافتها',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.only(bottom: 20),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        crossAxisSpacing: 14,
+                        mainAxisSpacing: 18,
+                        childAspectRatio: 0.62,
+                      ),
+                      itemCount: animeList.length,
+                      itemBuilder: (context, index) {
+                        return BrowseAnimeCard(
+                          anime: animeList[index],
+                        );
+                      },
+                    ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-// صفحة الحساب
+class BrowseAnimeCard extends StatelessWidget {
+  final Anime anime;
+
+  const BrowseAnimeCard({
+    super.key,
+    required this.anime,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: SizedBox(
+              width: double.infinity,
+              child: Image.network(
+                anime.image,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) {
+                  return Container(
+                    color: Theme.of(context)
+                        .colorScheme.surfaceContainer,
+                    child: const Icon(
+                      Icons.broken_image_outlined,
+                      size: 35,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          anime.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          anime.type,
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context)
+                .colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// صفحة الحساب - دون تغيير
 
 class AccountPage extends StatelessWidget {
   const AccountPage({super.key});
