@@ -33,9 +33,12 @@ jobs:
             --org com.animezone \
             --platforms android
 
-      - name: Restore application files
+      - name: Install account dependencies
         run: |
-          git checkout -- pubspec.yaml lib/main.dart
+          flutter pub add cryptography
+          flutter pub add file_picker
+          flutter pub add shared_preferences
+          flutter pub add sqflite
 
       - name: Install dependencies
         run: flutter pub get
