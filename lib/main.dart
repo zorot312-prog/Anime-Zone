@@ -2065,7 +2065,7 @@ class AdminDashboardPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 22),
-            const GridView(
+            GridView(
               shrinkWrap: true,
               physics: NeverScrollableScrollPhysics(),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
